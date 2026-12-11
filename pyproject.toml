@@ -1,0 +1,6 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["teste_*.py"]
+python_classes = ["Teste*", "Test*"]
+python_functions = ["teste_*", "test_*"]
+addopts = "-v"

@@ -221,3 +221,20 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# JSON (evita versionar credenciais, chaves de serviço ou exports brutos)
+*.json
+.json
+
+# Arquivos de ambiente local
+.env.*
+!.env.example
+
+# Dados brutos/locais (evita versionar dados pessoais de alunos)
+data/
+*.csv
+*.parquet
+*.xlsx
+
+# AGENTS.md
+AGENTS.md
