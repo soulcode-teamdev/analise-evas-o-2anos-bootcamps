@@ -380,6 +380,47 @@ ORDER BY
 """.strip()
 
 
+SQL_METADADOS_PARCEIROS_CURSOS = """
+WITH cohorts_por_curso AS (
+    SELECT
+        e.courseid AS course_id,
+        COUNT(DISTINCT co.id) AS qtd_cohorts,
+        GROUP_CONCAT(DISTINCT co.name ORDER BY co.name SEPARATOR ' | ') AS cohorts_vinculados
+    FROM mdl_enrol e
+    INNER JOIN mdl_cohort co
+        ON co.id = e.customint1
+    WHERE e.enrol = 'cohort'
+    GROUP BY e.courseid
+),
+customfields_por_curso AS (
+    SELECT
+        d.instanceid AS course_id,
+        MAX(CASE WHEN f.shortname = 'marketplace' THEN TRIM(d.value) END) AS marketplace,
+        MAX(CASE WHEN f.shortname = 'carreira' THEN TRIM(d.value) END) AS carreira,
+        MAX(CASE WHEN f.shortname = 'cargahoraria' THEN TRIM(d.value) END) AS cargahoraria
+    FROM mdl_customfield_field f
+    INNER JOIN mdl_customfield_data d
+        ON d.fieldid = f.id
+    WHERE f.shortname IN ('marketplace', 'carreira', 'cargahoraria')
+    GROUP BY d.instanceid
+)
+SELECT
+    c.id AS course_id,
+    COALESCE(ch.qtd_cohorts, 0) AS qtd_cohorts,
+    COALESCE(ch.cohorts_vinculados, '') AS cohorts_vinculados,
+    COALESCE(cf.marketplace, '') AS marketplace,
+    COALESCE(cf.carreira, '') AS carreira,
+    COALESCE(cf.cargahoraria, '') AS cargahoraria
+FROM mdl_course c
+LEFT JOIN cohorts_por_curso ch
+    ON ch.course_id = c.id
+LEFT JOIN customfields_por_curso cf
+    ON cf.course_id = c.id
+WHERE c.id <> 1
+ORDER BY c.id ASC
+""".strip()
+
+
 CONSULTAS_ETAPA1: dict[str, str] = {
     "inventario_tabelas": SQL_SHOW_TABELAS_RELEVANTES,
     "categorias_completo": SQL_CATEGORIAS_COMPLETO,
@@ -387,4 +428,5 @@ CONSULTAS_ETAPA1: dict[str, str] = {
     "lotes_mesma_data_hora": SQL_LOTES_MESMA_DATA_HORA,
     "duplicidades_nome_exato_ou_prefixo": SQL_DUPLICIDADES_NOME_EXATO_OU_PREFIXO,
     "resumo_papeis_matriculas": SQL_RESUMO_PAPEIS_MATRICULAS,
+    "metadados_parceiros_cursos": SQL_METADADOS_PARCEIROS_CURSOS,
 }

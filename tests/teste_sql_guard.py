@@ -6,9 +6,10 @@ import re
 import unittest
 
 from domain.sql_etapa1 import CONSULTAS_ETAPA1
+from domain.sql_etapa2 import CONSULTAS_ETAPA2
 from shared.sql_guard import UnsafeSQLError, ensure_read_only_sql, is_read_only_sql
 
-COLUNAS_PII_PROIBIDAS = (
+COLUNAS_PII_PROIBIDAS_ETAPA1 = (
     "mdl_user",
     "email",
     "firstname",
@@ -17,6 +18,18 @@ COLUNAS_PII_PROIBIDAS = (
     "phone2",
     "password",
     "username",
+)
+
+COLUNAS_PII_PROIBIDAS_GERAL = (
+    "email",
+    "firstname",
+    "lastname",
+    "phone1",
+    "phone2",
+    "password",
+    "username",
+    "address",
+    "idnumber",
 )
 
 
@@ -62,11 +75,24 @@ class TesteSQLGuard(unittest.TestCase):
             with self.subTest(consulta=nome):
                 ensure_read_only_sql(sql)
                 sql_lower = sql.lower()
-                for termo in COLUNAS_PII_PROIBIDAS:
+                for termo in COLUNAS_PII_PROIBIDAS_ETAPA1:
                     padrao = rf"\b{re.escape(termo)}\b"
                     self.assertIsNone(
                         re.search(padrao, sql_lower),
-                        f"Consulta '{nome}' não deve referenciar '{termo}'.",
+                        f"Consulta Etapa 1 '{nome}' não deve referenciar '{termo}'.",
+                    )
+
+    def teste_todas_consultas_etapa2_sao_somente_leitura_e_sem_pii(self) -> None:
+        self.assertGreaterEqual(len(CONSULTAS_ETAPA2), 3)
+        for nome, sql in CONSULTAS_ETAPA2.items():
+            with self.subTest(consulta=nome):
+                ensure_read_only_sql(sql)
+                sql_lower = sql.lower()
+                for termo in COLUNAS_PII_PROIBIDAS_GERAL:
+                    padrao = rf"\b{re.escape(termo)}\b"
+                    self.assertIsNone(
+                        re.search(padrao, sql_lower),
+                        f"Consulta Etapa 2 '{nome}' não deve expor coluna PII '{termo}'.",
                     )
 
 
