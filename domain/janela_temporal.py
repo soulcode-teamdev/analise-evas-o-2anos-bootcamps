@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import math
 
 DATA_FIM_PADRAO = date(2026, 12, 11)
 ANOS_JANELA_PADRAO = 2
@@ -51,11 +52,17 @@ class JanelaTemporal:
         )
         return int(dt.timestamp())
 
-    def contem_unix(self, timestamp: int | None) -> bool:
+    def contem_unix(self, timestamp: int | float | None) -> bool:
         """Verifica se um timestamp Unix (segundos) pertence à janela."""
-        if timestamp is None or timestamp <= 0:
+        if timestamp is None:
             return False
-        return self.inicio_unix <= int(timestamp) < self.fim_unix_exclusivo
+        try:
+            valor = float(timestamp)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(valor) or valor <= 0:
+            return False
+        return self.inicio_unix <= int(valor) < self.fim_unix_exclusivo
 
     def para_parametros_sql(self) -> dict[str, int]:
         """Retorna parâmetros nomeados para consultas SQL parametrizadas."""

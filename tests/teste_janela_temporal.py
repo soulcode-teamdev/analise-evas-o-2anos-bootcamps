@@ -29,6 +29,8 @@ class TesteJanelaTemporal(unittest.TestCase):
         self.assertFalse(janela.contem_unix(esperado_fim_excl))
         self.assertFalse(janela.contem_unix(0))
         self.assertFalse(janela.contem_unix(None))
+        self.assertFalse(janela.contem_unix(float("nan")))
+        self.assertFalse(janela.contem_unix(float("inf")))
 
     def teste_classificacao_aderencia_temporal(self) -> None:
         janela = construir_janela_padrao()

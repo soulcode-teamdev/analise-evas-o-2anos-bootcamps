@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+import math
 from typing import Any, Mapping, Sequence
 
 _TERMOS_CATEGORIA_TRANSVERSAL = (
@@ -64,13 +65,15 @@ def remover_acentos(texto: str) -> str:
     return "".join(ch for ch in normalizado if not unicodedata.combining(ch))
 
 
-def normalizar_nome_curso(nome: str | None) -> str:
+def normalizar_nome_curso(nome: Any) -> str:
     """Normaliza nome/shortname de curso removendo acentos e marcadores de turma/lote.
 
     Útil para agrupar cursos parecidos (ex.: 'Trilha Node.js - Turma 01' e
     'TRILHA NODE JS Lote 2') durante a auditoria de duplicidades.
     """
-    if not nome:
+    if nome is None or (isinstance(nome, float) and math.isnan(nome)):
+        return ""
+    if not str(nome).strip():
         return ""
 
     sem_acentos = remover_acentos(str(nome)).lower()
@@ -79,7 +82,7 @@ def normalizar_nome_curso(nome: str | None) -> str:
     return " ".join(sem_sufixos.split())
 
 
-def classificar_categoria_preliminar(nome_categoria: str | None) -> str:
+def classificar_categoria_preliminar(nome_categoria: Any) -> str:
     """Sugere uma triagem inicial de categoria para validação humana com os dados reais.
 
     Retorna:
@@ -87,7 +90,11 @@ def classificar_categoria_preliminar(nome_categoria: str | None) -> str:
     - `trilha_ou_bootcamp_candidato`: categorias com perfil de trilha/bootcamp técnico ou temático;
     - `revisar_manual`: demais categorias que precisam de inspeção no notebook.
     """
-    if not nome_categoria or not str(nome_categoria).strip():
+    if (
+        nome_categoria is None
+        or (isinstance(nome_categoria, float) and math.isnan(nome_categoria))
+        or not str(nome_categoria).strip()
+    ):
         return "revisar_manual"
 
     texto = " ".join(_NAO_ALFANUM_RE.sub(" ", remover_acentos(str(nome_categoria)).lower()).split())
@@ -100,6 +107,19 @@ def classificar_categoria_preliminar(nome_categoria: str | None) -> str:
         return "trilha_ou_bootcamp_candidato"
 
     return "revisar_manual"
+
+
+def _para_int_seguro(valor: Any, padrao: int = 0) -> int:
+    """Converte valores numéricos (incluindo float NaN do pandas) para int de forma segura."""
+    if valor is None:
+        return padrao
+    try:
+        numerico = float(valor)
+    except (TypeError, ValueError):
+        return padrao
+    if not math.isfinite(numerico):
+        return padrao
+    return int(numerico)
 
 
 def detectar_grupos_duplicidade_e_lote(
@@ -119,12 +139,12 @@ def detectar_grupos_duplicidade_e_lote(
         nome_norm = normalizar_nome_curso(curso.get("fullname") or curso.get("shortname"))
         chaves_nome.append(nome_norm)
 
-        cat = curso.get("category_id")
-        startdate = curso.get("startdate") or 0
-        timecreated = curso.get("timecreated") or 0
+        cat = _para_int_seguro(curso.get("category_id"), padrao=-1)
+        startdate = _para_int_seguro(curso.get("startdate"))
+        timecreated = _para_int_seguro(curso.get("timecreated"))
 
-        chaves_lote_inicio.append((cat, startdate) if startdate else None)
-        chaves_lote_criacao.append((cat, timecreated) if timecreated else None)
+        chaves_lote_inicio.append((cat, startdate) if startdate > 0 else None)
+        chaves_lote_criacao.append((cat, timecreated) if timecreated > 0 else None)
 
     contagem_nome = Counter(chave for chave in chaves_nome if chave)
     contagem_lote_inicio = Counter(chave for chave in chaves_lote_inicio if chave is not None)
@@ -140,9 +160,9 @@ def detectar_grupos_duplicidade_e_lote(
         qtd_inicio = contagem_lote_inicio[chave_inicio] if chave_inicio is not None else 0
         qtd_criacao = contagem_lote_criacao[chave_criacao] if chave_criacao is not None else 0
 
-        total_matriculas = int(curso.get("total_matriculas") or 0)
-        total_alunos_comp = int(curso.get("total_alunos_completions") or 0)
-        total_concluintes = int(curso.get("total_concluintes") or 0)
+        total_matriculas = _para_int_seguro(curso.get("total_matriculas"))
+        total_alunos_comp = _para_int_seguro(curso.get("total_alunos_completions"))
+        total_concluintes = _para_int_seguro(curso.get("total_concluintes"))
 
         motivos: list[str] = []
         if qtd_nome > 1:

@@ -99,6 +99,23 @@ class TesteBootcamps(unittest.TestCase):
 
         self.assertEqual(enriquecidos[104]["status_triagem_sugerido"], "descartar_sem_matriculas")
 
+    def teste_detectar_grupos_lida_com_nan_do_pandas(self) -> None:
+        cursos = [
+            {
+                "course_id": 201,
+                "category_id": 12,
+                "fullname": "Curso Sem Matrícula",
+                "shortname": "SEM-MAT",
+                "startdate": float("nan"),
+                "timecreated": float("nan"),
+                "total_matriculas": float("nan"),
+                "total_alunos_completions": float("nan"),
+                "total_concluintes": float("nan"),
+            }
+        ]
+        resultado = detectar_grupos_duplicidade_e_lote(cursos)
+        self.assertEqual(resultado[0]["status_triagem_sugerido"], "descartar_sem_matriculas")
+
 
 if __name__ == "__main__":
     unittest.main()
