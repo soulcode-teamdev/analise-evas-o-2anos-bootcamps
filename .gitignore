@@ -232,6 +232,7 @@ __marimo__/
 
 # Dados brutos/locais (evita versionar dados pessoais de alunos)
 data/
+data_tratada/
 *.csv
 *.parquet
 *.xlsx

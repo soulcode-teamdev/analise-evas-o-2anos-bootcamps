@@ -1,10 +1,6 @@
-# Dependências recomendadas para execução dos notebooks e consultas ao db_moodle
+# Dependências para tratamento dos dados e execução dos notebooks
 pandas>=2.2.0
 matplotlib>=3.9.0
-pymysql>=1.1.0
-cloud-sql-python-connector[pymysql]>=1.12.0
-SQLAlchemy>=2.0.0
-python-dotenv>=1.0.1
 jupyter>=1.0.0
 ipykernel>=6.29.0
 pytest>=8.0.0
