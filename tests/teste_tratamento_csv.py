@@ -8,9 +8,13 @@ import unittest
 import pandas as pd
 
 from domain.tratamento_csv import (
+    analisar_momento_saida,
+    calcular_correlacoes_turma,
     calcular_idade,
     carregar_e_tratar_csvs,
     classificar_faixa_etaria,
+    classificar_faixa_evasao_turma,
+    comparar_grupos_evasao,
     gerar_resumos_evasao,
     mapear_area_materia,
     mapear_regiao_uf,
@@ -64,6 +68,12 @@ class TesteTratamentoCSV(unittest.TestCase):
             (pasta / "turma_ad12_alunos_a.csv").write_text(cabecalho + linha_1 + linha_2, encoding="utf-8-sig")
             (pasta / "turma_ad12_alunos_b_dup.csv").write_text(cabecalho + linha_1, encoding="utf-8-sig")
             (pasta / "turma_vazia_alunos.csv").write_text(cabecalho, encoding="utf-8-sig")
+            (pasta / "distratos_motivos.csv").write_text(
+                "inscricaoUid,processoUid,tipo,turma,nomeCompleto,email,dataNascimento,idade,genero,cidade,uf,racaOuCor,souPCD,escolaridade,areaDeFormacao,cursoDeFormacao,conhecimentoEmIngles,empregado,dataEnvioContrato,contratoStatus,dataDistratoLiberado,assinaturaDistratoDate,momentoDistrato,motivoDistrato\n"
+                "id1,p1,Dados,Analista de Dados,Fulano,f@x.com,5/10/1995,31,Mulher Cisgênero,São Paulo,SP,Pardo,false,superior completo,Exatas,ADS,Básico,sim,,,,,Primeira semana de aula,Indisp. de horário\n"
+                "id2,p1,Dados,Analista de Dados,TESTE DEV,teste@x.com,1/1/2000,26,Feminino,SP,SP,Branco,false,medio completo,,,,nao,,,,,Primeira semana de aula,Indisp. de horário\n",
+                encoding="utf-8-sig",
+            )
 
             df, auditoria = carregar_e_tratar_csvs(pasta, data_referencia=date(2026, 12, 15))
 
@@ -72,11 +82,31 @@ class TesteTratamentoCSV(unittest.TestCase):
                 self.assertNotIn(pii, df.columns)
 
             self.assertEqual(int(df["evadido"].sum()), 1)
+            self.assertEqual(int(df["distrato_encontrado"].sum()), 1)
+            ev_row = df[df["evadido"]].iloc[0]
+            self.assertEqual(ev_row["motivo_distrato_grupo"], "Indisponibilidade de horário")
+            self.assertEqual(ev_row["momento_distrato"], "Primeira semana de aula")
             self.assertEqual(set(auditoria["status_ingestao"]), {"ingerido", "ignorado_duplicado", "ignorado_vazio"})
 
             resumos = gerar_resumos_evasao(df)
             self.assertEqual(len(resumos["evadidos"]), 1)
+            self.assertEqual(len(resumos["por_motivo"]), 1)
             self.assertEqual(float(resumos["por_turma"].iloc[0]["taxa_evasao_pct"]), 50.0)
+
+            self.assertEqual(classificar_faixa_evasao_turma(0.0), "Baixa (<=5%)")
+            self.assertEqual(classificar_faixa_evasao_turma(15.0), "Moderada (5-20%)")
+            self.assertEqual(classificar_faixa_evasao_turma(50.0), "Alta (>20%)")
+
+            comp = comparar_grupos_evasao(df, resumos["por_turma"])
+            self.assertEqual(len(comp), 1)
+            self.assertEqual(comp.iloc[0]["grupo_evasao"], "Alta (>20%)")
+
+            momento = analisar_momento_saida(df)
+            self.assertEqual(momento["turmas_com_avaliacoes"], 1)
+            self.assertEqual(len(momento["resumo"]), 2)
+
+            corr = calcular_correlacoes_turma(df)
+            self.assertIn("max_avaliacoes_turma", corr.index)
 
 
 if __name__ == "__main__":

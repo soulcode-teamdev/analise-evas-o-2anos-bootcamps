@@ -14,9 +14,10 @@ Projeto analítico focado em diagnosticar a **evasão de alunos** nos bootcamps 
 
 ## Processo Analítico
 
-1. **Exportação dos CSVs (`data/`):** arquivos por turma exportados da plataforma da SoulCode (mantidos fora do versionamento por conterem PII).
+1. **Exportação dos CSVs (`data/`):** arquivos por turma (`turma_*.csv`) e base de distratos (`distratos_motivos.csv`) exportados da plataforma (mantidos fora do versionamento por conterem PII).
 2. **Tratamento e Auditoria (`notebooks/01_tratamento_e_auditoria_dados.ipynb` + `domain/tratamento_csv.py`):**
    - Ignora arquivos vazios (`turma_cz02_alunos.csv`, `turma_lt02_alunos.csv`) e remove exportações duplicadas (`turma_act1_alunos (2).csv`).
+   - Cruza os evadidos com `distratos_motivos.csv` (removendo registros de teste) para enriquecer com **motivo** e **momento do distrato** (`130` de `316` evadidos = `41,1%`), antes de descartar qualquer PII.
    - Remove estritamente colunas de PII (`nome`, `email`, `cid` e `data_nascimento` bruta — mantidas apenas `idade` e `faixa_etaria`).
    - Consolida a evasão (`evadido = True` para `status_matricula` em `{"Evasão", "Desistente"}`), preservando a abertura entre os dois rótulos.
    - Gera os datasets tratados em `data_tratada/`:
@@ -24,6 +25,7 @@ Projeto analítico focado em diagnosticar a **evasão de alunos** nos bootcamps 
      - `alunos_evadidos.csv`
      - `resumo_por_turma.csv`
      - `resumo_por_area_materia.csv`
+     - `resumo_motivos_evasao.csv`
      - `auditoria_ingestao.csv`
 3. **Análise Macro, Micro e Conclusões (`notebooks/02_analise_macro_micro_evasao.ipynb`):**
    - **Macro:** visão geral da evasão, ranking de **temas/matérias** (`area_materia`) e ranking de **turmas** (taxa % e volume absoluto).

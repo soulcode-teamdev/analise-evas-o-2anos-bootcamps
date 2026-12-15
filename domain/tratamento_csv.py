@@ -149,15 +149,56 @@ def _normalizar_texto_padrao(serie: pd.Series, fallback: str = "Não informado")
     )
 
 
+def normalizar_motivo_distrato(valor: Any) -> str:
+    """Agrupa motivos de distrato em categorias analíticas limpas."""
+    texto = str(valor or "").strip()
+    if not texto or texto.lower() in {"nan", "none", "não informado", "motivo não informado"}:
+        return "Motivo não informado / Sem registro"
+    baixo = texto.lower()
+    if "horário" in baixo or "horario" in baixo:
+        return "Indisponibilidade de horário"
+    if "abandono" in baixo:
+        return "Abandono (ação SoulCode)"
+    if "saúde" in baixo or "saude" in baixo:
+        return "Questões de saúde"
+    if "pessoais" in baixo:
+        return "Motivos pessoais"
+    if "emprego" in baixo:
+        return "Conseguiu emprego"
+    if "contrato" in baixo:
+        return "Questões contratuais"
+    if "outro bc" in baixo:
+        return "Interesse em outro bootcamp"
+    return texto
+
+
+def _carregar_distratos(caminho_distratos: Path) -> pd.DataFrame:
+    """Carrega o CSV de distratos removendo contas de teste e padronizando chaves de cruzamento."""
+    dist = pd.read_csv(caminho_distratos, encoding="utf-8-sig", dtype=str)
+    mask_teste = (
+        dist["nomeCompleto"].fillna("").str.upper().str.contains("TESTE")
+        | dist["email"].fillna("").str.lower().str.contains("teste")
+    )
+    dist = dist.loc[~mask_teste].copy()
+    dist["_email_norm"] = dist["email"].fillna("").str.strip().str.lower()
+    dist["_turma_norm"] = dist["turma"].fillna("").str.strip().str.lower()
+    dist["_tem_motivo"] = dist["motivoDistrato"].notna() & (dist["motivoDistrato"].fillna("").str.strip() != "")
+    dist = dist.sort_values(by=["_tem_motivo"], ascending=False)
+    return dist
+
+
 def carregar_e_tratar_csvs(
     pasta_bruta: str | Path,
     data_referencia: date = date(2026, 12, 15),
+    arquivo_distratos: str | Path | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Lê todos os CSVs de `pasta_bruta`, remove duplicatas exatas e PII, e padroniza colunas."""
+    """Lê os CSVs de turmas de `pasta_bruta`, cruza motivos de distrato, remove duplicatas e PII."""
     pasta = Path(pasta_bruta)
-    arquivos = sorted(pasta.glob("*.csv"))
+    arquivos = sorted(pasta.glob("turma_*.csv"))
     if not arquivos:
-        raise FileNotFoundError(f"Nenhum arquivo CSV encontrado em {pasta}")
+        arquivos = sorted(p for p in pasta.glob("*.csv") if "distrato" not in p.name.lower())
+    if not arquivos:
+        raise FileNotFoundError(f"Nenhum arquivo CSV de turma encontrado em {pasta}")
 
     frames: list[pd.DataFrame] = []
     auditoria: list[dict[str, Any]] = []
@@ -209,6 +250,49 @@ def carregar_e_tratar_csvs(
 
     df = pd.concat(frames, ignore_index=True)
 
+    # Cruza motivos/momentos de distrato por e-mail (antes de remover PII) apenas para evadidos.
+    df["_email_norm"] = df["email"].fillna("").str.strip().str.lower() if "email" in df.columns else ""
+    df["_turma_norm"] = df["turma_nome"].fillna("").str.strip().str.lower()
+    df["status_matricula"] = _normalizar_texto_padrao(df["status_matricula"], "Não informado")
+    df["evadido"] = df["status_matricula"].isin(STATUS_EVADIDOS)
+
+    caminho_dist = Path(arquivo_distratos) if arquivo_distratos else (pasta / "distratos_motivos.csv")
+    if caminho_dist.is_file():
+        dist = _carregar_distratos(caminho_dist)
+        cols_dist = ["momentoDistrato", "motivoDistrato", "racaOuCor", "escolaridade", "empregado"]
+        dist_exato = dist.drop_duplicates(subset=["_email_norm", "_turma_norm"]).set_index(
+            ["_email_norm", "_turma_norm"]
+        )[cols_dist]
+        dist_email = dist.drop_duplicates(subset=["_email_norm"]).set_index("_email_norm")[cols_dist]
+
+        for col_orig, col_dest in [
+            ("momentoDistrato", "momento_distrato"),
+            ("motivoDistrato", "motivo_distrato"),
+            ("racaOuCor", "raca_cor"),
+            ("escolaridade", "escolaridade"),
+            ("empregado", "empregado_no_distrato"),
+        ]:
+            valores = []
+            for ev, em, tm in zip(df["evadido"], df["_email_norm"], df["_turma_norm"]):
+                if not ev or not em:
+                    valores.append(None)
+                    continue
+                if (em, tm) in dist_exato.index:
+                    val = dist_exato.loc[(em, tm), col_orig]
+                elif em in dist_email.index:
+                    val = dist_email.loc[em, col_orig]
+                else:
+                    val = None
+                valores.append(val)
+            df[col_dest] = valores
+        df["distrato_encontrado"] = df["motivo_distrato"].notna() | df["momento_distrato"].notna()
+    else:
+        for col_dest in ("momento_distrato", "motivo_distrato", "raca_cor", "escolaridade", "empregado_no_distrato"):
+            df[col_dest] = None
+        df["distrato_encontrado"] = False
+
+    df = df.drop(columns=["_email_norm", "_turma_norm"])
+
     # Remove explicitamente colunas de PII antes de construir colunas analíticas.
     colunas_para_remover = [c for c in COLUNAS_PII_REMOVER if c in df.columns]
     df = df.drop(columns=colunas_para_remover)
@@ -226,9 +310,17 @@ def carregar_e_tratar_csvs(
         for sigla, nome in zip(df["turma_sigla"], df["turma_nome"])
     ]
 
-    df["status_matricula"] = _normalizar_texto_padrao(df["status_matricula"], "Não informado")
-    df["evadido"] = df["status_matricula"].isin(STATUS_EVADIDOS)
     df["tipo_evasao"] = df["status_matricula"].where(df["evadido"], "Não evadido")
+    df["momento_distrato"] = _normalizar_texto_padrao(df["momento_distrato"])
+    df["motivo_distrato"] = _normalizar_texto_padrao(df["motivo_distrato"])
+    df["motivo_distrato_grupo"] = df["motivo_distrato"].map(normalizar_motivo_distrato)
+    df["raca_cor"] = _normalizar_texto_padrao(df["raca_cor"])
+    df["escolaridade"] = _normalizar_texto_padrao(df["escolaridade"])
+    df["empregado_no_distrato"] = (
+        _normalizar_texto_padrao(df["empregado_no_distrato"])
+        .str.lower()
+        .replace({"sim": "Sim", "não": "Não", "nao": "Não", "não informado": "Não informado"})
+    )
 
     df["genero_original"] = _normalizar_texto_padrao(df["genero"])
     df["genero_grupo"] = df["genero_original"].map(normalizar_genero)
@@ -267,6 +359,10 @@ def carregar_e_tratar_csvs(
         "status_matricula",
         "evadido",
         "tipo_evasao",
+        "distrato_encontrado",
+        "momento_distrato",
+        "motivo_distrato",
+        "motivo_distrato_grupo",
         "genero_original",
         "genero_grupo",
         "estado_civil_original",
@@ -278,6 +374,9 @@ def carregar_e_tratar_csvs(
         "cidade",
         "pcd",
         "tipo_deficiencia",
+        "raca_cor",
+        "escolaridade",
+        "empregado_no_distrato",
         "empregabilidade",
         "idioma_ingles",
         "nivel_ingles",
@@ -316,11 +415,124 @@ def gerar_resumos_evasao(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     por_turma = _agregar(["turma_sigla", "turma_nome", "area_materia"])
     por_area = _agregar(["area_materia"])
 
+    ev_com_motivo = evadidos[evadidos["distrato_encontrado"]].copy()
+    if not ev_com_motivo.empty:
+        por_motivo = (
+            ev_com_motivo.groupby("motivo_distrato_grupo", dropna=False)
+            .agg(quantidade=("aluno_id", "count"))
+            .reset_index()
+            .sort_values("quantidade", ascending=False)
+        )
+        por_motivo["participacao_pct"] = (por_motivo["quantidade"] / len(ev_com_motivo) * 100).round(2)
+    else:
+        por_motivo = pd.DataFrame(columns=["motivo_distrato_grupo", "quantidade", "participacao_pct"])
+
     return {
         "evadidos": evadidos,
         "por_turma": por_turma,
         "por_area_materia": por_area,
+        "por_motivo": por_motivo,
     }
+
+
+def classificar_faixa_evasao_turma(taxa_evasao_pct: float) -> str:
+    """Classifica uma turma em faixa de evasão para comparação entre extremos."""
+    if taxa_evasao_pct <= 5.0:
+        return "Baixa (<=5%)"
+    if taxa_evasao_pct <= 20.0:
+        return "Moderada (5-20%)"
+    return "Alta (>20%)"
+
+
+def comparar_grupos_evasao(df: pd.DataFrame, df_turmas: pd.DataFrame) -> pd.DataFrame:
+    """Compara turmas de Baixa (<=5%), Moderada (5-20%) e Alta (>20%) evasão."""
+    mapa = df_turmas[["turma_sigla", "taxa_evasao_pct"]].copy()
+    mapa["grupo_evasao"] = mapa["taxa_evasao_pct"].map(classificar_faixa_evasao_turma)
+    base = df.merge(mapa, on="turma_sigla", how="left")
+
+    linhas: list[dict[str, Any]] = []
+    for grupo in ("Baixa (<=5%)", "Moderada (5-20%)", "Alta (>20%)"):
+        sub = base[base["grupo_evasao"] == grupo]
+        if sub.empty:
+            continue
+        qtd_turmas = int(sub["turma_sigla"].nunique())
+        linhas.append(
+            {
+                "grupo_evasao": grupo,
+                "qtd_turmas": qtd_turmas,
+                "total_alunos": len(sub),
+                "tamanho_medio_turma": round(len(sub) / qtd_turmas, 1),
+                "taxa_evasao_pct": round(sub["evadido"].mean() * 100, 2),
+                "pct_feminino": round((sub["genero_grupo"] == "Feminino").mean() * 100, 1),
+                "pct_50_mais": round((sub["faixa_etaria"] == "50+").mean() * 100, 1),
+                "pct_casado_uniao": round(
+                    (sub["estado_civil_grupo"] == "Casado(a) / União estável").mean() * 100, 1
+                ),
+                "pct_pcd": round((sub["pcd"] == "Sim").mean() * 100, 1),
+                "pct_sem_ingles": round((sub["nivel_ingles"] == "Sem conhecimento").mean() * 100, 1),
+                "media_avaliacoes": round(sub["quantidade_avaliacoes"].mean(), 2),
+                "media_notas": round(sub["media_notas"].mean(), 2),
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+def analisar_momento_saida(df: pd.DataFrame) -> dict[str, Any]:
+    """Analisa o momento do abandono via avaliações entregues em turmas que registram avaliações."""
+    max_por_turma = df.groupby("turma_sigla")["quantidade_avaliacoes"].max()
+    turmas_com_av = max_por_turma[max_por_turma > 0].index
+    sub = df[df["turma_sigla"].isin(turmas_com_av)].copy()
+
+    if sub.empty:
+        return {"turmas_com_avaliacoes": 0, "resumo": pd.DataFrame()}
+
+    sub["max_av_turma"] = sub.groupby("turma_sigla")["quantidade_avaliacoes"].transform("max")
+    sub["pct_avaliacoes_entregues"] = (sub["quantidade_avaliacoes"] / sub["max_av_turma"] * 100).round(1)
+
+    resumo = (
+        sub.groupby("evadido")
+        .agg(
+            total_alunos=("aluno_id", "count"),
+            pct_zero_avaliacoes=("quantidade_avaliacoes", lambda s: round((s == 0).mean() * 100, 1)),
+            pct_ate_uma_avaliacao=("quantidade_avaliacoes", lambda s: round((s <= 1).mean() * 100, 1)),
+            media_pct_entregue=("pct_avaliacoes_entregues", "mean"),
+            media_notas=("media_notas", "mean"),
+        )
+        .round(2)
+        .reset_index()
+    )
+    resumo["grupo"] = resumo["evadido"].map({False: "Não evadido", True: "Evadido"})
+    return {
+        "turmas_com_avaliacoes": int(len(turmas_com_av)),
+        "total_alunos": int(len(sub)),
+        "total_evadidos": int(sub["evadido"].sum()),
+        "resumo": resumo[
+            [
+                "grupo",
+                "total_alunos",
+                "pct_zero_avaliacoes",
+                "pct_ate_uma_avaliacao",
+                "media_pct_entregue",
+                "media_notas",
+            ]
+        ],
+    }
+
+
+def calcular_correlacoes_turma(df: pd.DataFrame) -> pd.Series:
+    """Calcula a correlação de Pearson entre atributos agregados da turma e sua taxa de evasão."""
+    agg = df.groupby("turma_sigla").agg(
+        taxa_evasao=("evadido", "mean"),
+        max_avaliacoes_turma=("quantidade_avaliacoes", "max"),
+        pct_casado_uniao=("estado_civil_grupo", lambda s: (s == "Casado(a) / União estável").mean()),
+        pct_pcd=("pcd", lambda s: (s == "Sim").mean()),
+        pct_feminino=("genero_grupo", lambda s: (s == "Feminino").mean()),
+        tamanho_turma=("aluno_id", "count"),
+        idade_media=("idade", "mean"),
+        pct_50_mais=("faixa_etaria", lambda s: (s == "50+").mean()),
+        media_notas=("media_notas", "mean"),
+    )
+    return agg.corr(numeric_only=True)["taxa_evasao"].drop("taxa_evasao").sort_values(ascending=False).round(3)
 
 
 def exportar_dados_tratados(
@@ -340,6 +552,7 @@ def exportar_dados_tratados(
         "evadidos": destino / "alunos_evadidos.csv",
         "por_turma": destino / "resumo_por_turma.csv",
         "por_area_materia": destino / "resumo_por_area_materia.csv",
+        "por_motivo": destino / "resumo_motivos_evasao.csv",
         "auditoria": destino / "auditoria_ingestao.csv",
     }
 
@@ -347,6 +560,7 @@ def exportar_dados_tratados(
     resumos["evadidos"].to_csv(caminhos["evadidos"], sep=";", index=False, encoding="utf-8-sig")
     resumos["por_turma"].to_csv(caminhos["por_turma"], sep=";", index=False, encoding="utf-8-sig")
     resumos["por_area_materia"].to_csv(caminhos["por_area_materia"], sep=";", index=False, encoding="utf-8-sig")
+    resumos["por_motivo"].to_csv(caminhos["por_motivo"], sep=";", index=False, encoding="utf-8-sig")
     df_auditoria.to_csv(caminhos["auditoria"], sep=";", index=False, encoding="utf-8-sig")
 
     return caminhos
